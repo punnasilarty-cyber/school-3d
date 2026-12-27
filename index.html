@@ -90,6 +90,7 @@ h1{font-size:21px;line-height:1.3;font-weight:600;margin:0}
 #map canvas{position:static;width:100%;height:100%;cursor:pointer;touch-action:auto}
 #tip{left:calc(50% + 151px);bottom:92px;transform:translateX(-50%);padding:11px 18px;width:max-content;max-width:calc(100vw - 40px);text-align:center;text-wrap:balance;pointer-events:none}[data-mode=walk] #tip{left:50%}
 #tip.on{display:block}
+#dot{position:fixed;left:50%;top:50%;width:6px;height:6px;margin:-3px;border-radius:50%;background:#fff;box-shadow:0 0 0 1.5px rgba(0,0,0,.45);opacity:.85;pointer-events:none;display:none}[data-lock] #dot{display:block}
 #stick{position:fixed;left:24px;bottom:calc(98px + env(safe-area-inset-bottom));width:124px;height:124px;border-radius:50%;background:rgba(255,255,255,.24);border:2px solid rgba(255,255,255,.6);touch-action:none}
 #stick i{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.85)}
 @media(pointer:coarse){#lockm{display:none}[data-mode=walk] #stick{display:block}[data-fly] #lift{display:flex}}
@@ -145,7 +146,7 @@ h1{font-size:21px;line-height:1.3;font-weight:600;margin:0}
  <h2>การแสดงผล</h2>
  <button id="names" class="sw" aria-pressed="true"><span>ป้ายชื่ออาคาร</span><i></i></button>
  <button id="fair" class="sw" aria-pressed="false"><span>ชุดตกแต่งวันกีฬาสี</span><i></i></button>
- <button id="lockm" class="sw" aria-pressed="false"><span>หันมองแบบเกม<small>คลิกจอแล้วเลื่อนเมาส์ได้เลย กด Esc เพื่อเลิก</small></span><i></i></button>
+ <button id="lockm" class="sw" aria-pressed="true"><span>หันตามเมาส์<small>เลื่อนเมาส์แล้วหันทันที ปิดไว้ถ้าอยากกดลากแบบเดิม</small></span><i></i></button>
  <h2>วิธีใช้</h2><dl id="help"></dl>
 </section>
 <section id="card" class="panel"><button class="x" id="close" aria-label="ปิด">×</button><div aria-live="polite"><h2></h2><p></p><p></p></div>
@@ -154,6 +155,7 @@ h1{font-size:21px;line-height:1.3;font-weight:600;margin:0}
 <div id="place" class="panel"><div aria-live="polite"><b></b><span></span></div><div class="acts"><button id="goto">ไปที่อื่น</button><button id="auto" aria-pressed="false">บินรอบโรงเรียน</button></div></div>
 <div id="map" class="panel"><canvas width="380" height="304" role="img" aria-label="แผนที่ย่อ กดเพื่อย้ายไปจุดนั้น" title="กดเพื่อย้ายไปจุดนั้น"></canvas></div>
 <div id="tip" class="panel" role="status"></div>
+<div id="dot" aria-hidden="true"></div>
 <div id="spot" aria-hidden="true"></div>
 <div id="lift"><button data-y="1">ขึ้น</button><button data-y="-1">ลง</button></div>
 <div id="stick" aria-hidden="true"><i></i></div>
@@ -451,7 +453,11 @@ $('#close').onclick=()=>{stop();pick(0);cv.focus({preventScroll:true})};
 $('#menu').onclick=()=>side(!$('#side').classList.contains('open'));$('#goto').onclick=()=>side(true);
 $('#opt').onclick=()=>opts(!$('#opts').classList.contains('open'));$('#optx').onclick=()=>{opts(false);$('#opt').focus()};
 for(const[k,v]of[['#zin',.72],['#zout',1.39]])$(k).onclick=()=>{stop();to.d*=v;lim()};
-let lockOn=false;$('#lockm').onclick=e=>{lockOn=!lockOn;e.currentTarget.setAttribute('aria-pressed',lockOn)};
+/* คอม: ล็อกเมาส์แล้วหันตามทันที เบราว์เซอร์ให้ล็อกได้หลังผู้ใช้กดปุ่มหรือคลิกจอเท่านั้น */
+let lockOn=!touch;const locked=()=>document.pointerLockElement===cv,grab=()=>{if(lockOn&&walk&&!locked())cv.requestPointerLock?.()?.catch?.(()=>{})};
+$('#lockm').setAttribute('aria-pressed',lockOn);$('#lockm').onclick=e=>{lockOn=!lockOn;e.currentTarget.setAttribute('aria-pressed',lockOn)};
+document.addEventListener('pointerlockchange',()=>{if(locked()){document.body.dataset.lock='';cv.classList.remove('hit','drag');pts.clear()}else{delete document.body.dataset.lock;if(walk&&lockOn&&!$('#fade').classList.contains('on')){clearTimeout(tipT);$('#tip').textContent='คลิกที่จอเพื่อหันมองด้วยเมาส์ต่อ';$('#tip').classList.add('on');tipT=setTimeout(tipOff,6000)}}});
+const act=(x,y)=>{const o=label(x,y);if(o)visit(o);else if(!fly)walkTo(ground(x,y));return o};
 $('#q').oninput=fill;$('#q').onkeydown=e=>{if(e.key==='Enter')list.querySelector('button')?.click()};
 document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{const t=b.dataset.t;document.body.dataset.time=t;litTo=TIME[t];document.querySelectorAll('[data-t]').forEach(q=>q.setAttribute('aria-pressed',q===b))});
 /* ---------- เมาส์ นิ้ว คีย์บอร์ด ---------- */
@@ -460,15 +466,15 @@ function hit(px,py){if(walk||!basis.f)return 0;const x=(px/W*2-1-shift)*FOV*basi
 const pts=new Map;let moved=0,gest=null;const label=(x,y)=>lbs.find(l=>l.on&&x>=l.a[0]&&x<=l.a[2]&&y>=l.a[1]&&y<=l.a[3])?.o;
 function pan(dx,dy){const k=cam.d*FOV*2/H,s=Math.sin(cam.yaw),c=Math.cos(cam.yaw),v=dy/Math.max(.35,Math.sin(cam.p));to.x-=(dx*c+v*s)*k;to.z-=(-dx*s+v*c)*k;lim()}
 cv.oncontextmenu=e=>e.preventDefault();
-cv.onpointerdown=e=>{cv.focus({preventScroll:true});opts(false);if($('#side').classList.contains('open'))side(false);cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===1)moved=0;gest=null;cv.classList.add('drag')};
-cv.onpointermove=e=>{const p=pts.get(e.pointerId);if(walk){if(document.pointerLockElement===cv)look(e.movementX,e.movementY,.0021);else if(!p)cv.classList.toggle('hit',!!label(e.clientX,e.clientY));else{const dx=e.clientX-p[0],dy=e.clientY-p[1];p[0]=e.clientX;p[1]=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);look(-dx,-dy,.0042)}return}
+cv.onpointerdown=e=>{if(locked()){if(e.button===0)act(W/2,H/2);return}cv.focus({preventScroll:true});opts(false);if($('#side').classList.contains('open'))side(false);cv.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY]);if(pts.size===1)moved=0;gest=null;cv.classList.add('drag')};
+cv.onpointermove=e=>{const p=pts.get(e.pointerId);if(walk){if(locked()){const c=v=>Math.max(-160,Math.min(160,v));look(c(e.movementX),c(e.movementY),.0021)}else if(!p)cv.classList.toggle('hit',!!label(e.clientX,e.clientY));else{const dx=e.clientX-p[0],dy=e.clientY-p[1];p[0]=e.clientX;p[1]=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);look(-dx,-dy,.0042)}return}
  if(!p){if(e.pointerType==='mouse'){hov=label(e.clientX,e.clientY)?.id||hit(e.clientX,e.clientY);cv.classList.toggle('hit',!!hov)}return}
  const dx=e.clientX-p[0],dy=e.clientY-p[1];p[0]=e.clientX;p[1]=e.clientY;moved+=Math.abs(dx)+Math.abs(dy);if(moved>6){tipOff();if(tour)stop()}
  if(pts.size===2){const[a,b]=[...pts.values()],g={d:Math.hypot(a[0]-b[0],a[1]-b[1]),x:(a[0]+b[0])/2,y:(a[1]+b[1])/2,r:Math.atan2(b[1]-a[1],b[0]-a[0])};
   if(gest){to.d*=gest.d/g.d;let r=g.r-gest.r;r-=Math.round(r/6.28318)*6.28318;to.yaw+=r;pan(g.x-gest.x,g.y-gest.y)}gest=g;moved=99}
  else if(e.buttons&6||e.shiftKey)pan(dx,dy);
  else if(moved>6){to.yaw-=dx*.0055;to.p+=dy*.0045;topOff();lim()}};
-cv.onpointerup=cv.onpointercancel=e=>{const one=pts.size===1;pts.delete(e.pointerId);gest=null;if(!pts.size)cv.classList.remove('drag');if(one&&moved<=6&&e.type==='pointerup'&&e.button===0){if(walk){if(document.pointerLockElement)return;if(lockOn&&e.pointerType==='mouse'){cv.requestPointerLock?.()?.catch?.(()=>{});return}const o=label(e.clientX,e.clientY);if(o)visit(o);else if(!fly)walkTo(ground(e.clientX,e.clientY));return}stop();pick(label(e.clientX,e.clientY)?.id||hit(e.clientX,e.clientY))}};
+cv.onpointerup=cv.onpointercancel=e=>{const one=pts.size===1;pts.delete(e.pointerId);gest=null;if(!pts.size)cv.classList.remove('drag');if(one&&moved<=6&&e.type==='pointerup'&&e.button===0){if(walk){if(lockOn&&e.pointerType==='mouse'&&!label(e.clientX,e.clientY))grab();else act(e.clientX,e.clientY);return}stop();pick(label(e.clientX,e.clientY)?.id||hit(e.clientX,e.clientY))}};
 cv.onpointerleave=()=>hov=0;
 cv.addEventListener('wheel',e=>{e.preventDefault();if(fly){autoOff();fv[1]-=Math.max(-120,Math.min(120,e.deltaY*(e.deltaMode?30:1)))*.035;return}if(walk)return;stop();to.d*=Math.exp(Math.max(-120,Math.min(120,e.deltaY*(e.deltaMode?30:1)))*.0014);lim()},{passive:false});
 cv.onkeydown=e=>{if(walk)return;const f={ArrowLeft:()=>to.yaw-=.15,ArrowRight:()=>to.yaw+=.15,ArrowUp:()=>to.p+=.08,ArrowDown:()=>to.p-=.08,'+':()=>to.d*=.88,'=':()=>to.d*=.88,'-':()=>to.d*=1.13}[e.key];if(f){e.preventDefault();stop();topOff();f();lim()}};
@@ -543,10 +549,10 @@ function autoStep(dt){const A=auto,a=TOUR[A.i],b=TOUR[(A.i+1)%TOUR.length],P=cur
  const e=1-Math.exp(-dt*1.6),D=Math.hypot(Q[0]-me.x,Q[2]-me.z);me.yaw+=(near(me.yaw,Math.atan2(me.x-Q[0],me.z-Q[2]))-me.yaw)*e;me.pitch+=(Math.max(-1,Math.atan2(Q[1]-me.y,D))-me.pitch)*e}
 function setFly(on){autoOff();goal=null;fly=on;fv.fill(0);climb=liftBtn=0;nearAt=null;placeKey='';if(on)document.body.dataset.fly='';else delete document.body.dataset.fly;mode()}
 const HELP=touch?{map:['แผนผัง','ลากเพื่อหมุน ใช้สองนิ้วซูมหรือเลื่อน แตะอาคารเพื่อดูข้อมูล'],walk:['เดินชม','แตะพื้นเพื่อเดินไป ลากจอเพื่อหันมอง หรือดันวงกลมซ้ายเพื่อเดินเอง'],fly:['บินชม','ดันวงกลมซ้ายเพื่อบิน ลากจอเพื่อหันมอง กดขึ้นหรือลงที่ด้านขวา']}
- :{map:['แผนผัง','ลากเพื่อหมุน หมุนล้อเมาส์เพื่อซูม คลิกอาคารเพื่อดูข้อมูล'],walk:['เดินชม','คลิกพื้นเพื่อเดินไป ลากจอเพื่อหันมอง หรือใช้ปุ่ม W A S D กด Shift เพื่อวิ่ง'],fly:['บินชม','ใช้ปุ่ม W A S D เพื่อบิน กด Space ขึ้น กด C ลง ลากจอเพื่อหันมอง']};
+ :{map:['แผนผัง','ลากเพื่อหมุน หมุนล้อเมาส์เพื่อซูม คลิกอาคารเพื่อดูข้อมูล'],walk:['เดินชม','เลื่อนเมาส์เพื่อหันมอง กด W A S D เพื่อเดิน คลิกเพื่อเดินไปจุดกลางจอ กด Shift เพื่อวิ่ง กด Esc เมื่อต้องการกดปุ่มบนจอ'],fly:['บินชม','เลื่อนเมาส์เพื่อหันมอง กด W A S D เพื่อบิน E ขึ้น Q ลง กด Shift เพื่อเร่ง กด Esc เมื่อต้องการกดปุ่มบนจอ']};
 for(const[a,b]of Object.values(HELP)){const t=document.createElement('dt'),d=document.createElement('dd');t.textContent=a;d.textContent=b;$('#help').append(t,d)}
 let tipT=0;function tipOff(){clearTimeout(tipT);$('#tip').classList.remove('on')}
-function tipOn(){tipOff();$('#tip').textContent=HELP[walk?fly?'fly':'walk':'map'][1];$('#tip').classList.add('on');tipT=setTimeout(tipOff,10000);cv.focus({preventScroll:true})}
+function tipOn(){tipOff();$('#tip').textContent=HELP[walk?fly?'fly':'walk':'map'][1];$('#tip').classList.add('on');tipT=setTimeout(tipOff,10000);cv.focus({preventScroll:true});grab()}
 /* เริ่มบินจากแผนผัง */
 function air(o){if(!ready(()=>air(o)))return;stop();fade(()=>{pick(0);walk=true;document.body.dataset.mode='walk';hov=0;setFly(true);const q=o?[o.x,o.h*.5,o.z]:[-8,0,10];
   if(o){const g=18+o.h*1.4,[,X,Z]=[[o.x,o.b[3]+g],[o.b[0]-g,o.z],[o.b[1]+g,o.z],[o.x,o.b[2]-g]].map(([x,z],i)=>[Math.max(high(x,z),high((x+o.x)/2,(z+o.z)/2)*.6)+i*.5+(x<PL.x0||x>PL.x1||z<PL.z0||z>PL.z1?20:0),x,z]).sort((a,b)=>a[0]-b[0])[0];me.x=X;me.z=Z;me.y=o.h+10}else{me.x=40;me.z=152;me.y=30}me.y=Math.max(me.y,tall(me.x,me.z,3)+4);
